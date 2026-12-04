@@ -88,6 +88,7 @@
     .btn-secondary { background: var(--surface-soft); color: var(--ink); border-color: var(--line); }
     .btn-secondary:hover { background: #f1ece3; }
     .btn-danger { background: #fff3f0; color: #b83227; border-color: #f4c7c2; }
+    .btn-mini { padding: 4px 8px; font-size: 0.78rem; border-radius: 8px; }
 
     .status-banner {
       max-width: 920px;
@@ -256,6 +257,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
     }
 
     .meal-slots {
@@ -378,13 +380,7 @@
           <input type="text" id="recipeSearch" placeholder="料理名・食材・メモで検索..." style="flex:1;min-width:180px;" />
           <button type="button" class="btn-primary" id="btnOpenAddRecipe">+ 追加</button>
         </div>
-        <div class="filter-pills" id="categoryPills">
-          <button type="button" class="pill active" data-cat="すべて">すべて</button>
-          <button type="button" class="pill" data-cat="主菜">主菜</button>
-          <button type="button" class="pill" data-cat="副菜">副菜</button>
-          <button type="button" class="pill" data-cat="汁物">汁物</button>
-          <button type="button" class="pill" data-cat="その他">その他</button>
-        </div>
+        <div class="filter-pills" id="categoryPills"></div>
       </div>
 
       <div class="recipe-list" id="recipeList"></div>
@@ -396,7 +392,7 @@
         <div class="card-title">
           <span>📅 献立作成（1か月・4週間）</span>
           <div class="row-actions">
-            <button type="button" class="btn-secondary" id="btnAutoFillMonth">1か月分を自動作成</button>
+            <button type="button" class="btn-secondary" id="btnAutoFillMonth">⚖️ バランス良く作成</button>
             <button type="button" class="btn-primary" id="btnReflectWeekShopping">🛒 この週を買い物リストへ反映</button>
             <button type="button" class="btn-secondary" id="btnClearMeals">クリア</button>
           </div>
@@ -502,12 +498,7 @@
         </div>
         <div class="field">
           <label for="recipeCategoryInput">料理カテゴリ</label>
-          <select id="recipeCategoryInput">
-            <option value="主菜">主菜</option>
-            <option value="副菜">副菜</option>
-            <option value="汁物">汁物</option>
-            <option value="その他">その他</option>
-          </select>
+          <select id="recipeCategoryInput"></select>
         </div>
         <div class="field">
           <label>材料（グループ「－/〇/A」・区分・材料名・数量・カスタム・単位）</label>
@@ -545,6 +536,18 @@
     const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbwx07cFQa5TuPQCnwNv4DkVWLzJgGHLwig3RANQY809eIoF4VK12aqnBLizzlarPOQ/exec';
     const DEFAULT_SHARE_KEY = 'uchino-recipe-1203';
     const STORAGE_KEY = 'uchino_recipe_app_state';
+
+    const RECIPE_CATEGORIES = [
+      '肉',
+      '魚',
+      '野菜・副菜',
+      '汁物・鍋',
+      'ごはんもの',
+      '麺類',
+      'その他'
+    ];
+
+    const ONE_DISH_CATEGORIES = ['ごはんもの', '麺類', '汁物・鍋'];
 
     const WEEKS = [1, 2, 3, 4];
     const DAYS = ['月', '火', '水', '木', '金', '土', '日'];
@@ -585,7 +588,7 @@
         {
           id: 'rec_001',
           title: '鶏もも肉のねぎ塩レンジ蒸し',
-          category: '主菜',
+          category: '肉',
           ingredients: [
             { group: '', kind: '肉', name: '鶏もも肉', amount: '300', customAmount: '', unit: 'g' },
             { group: 'A', kind: '野菜', name: '長ねぎ', amount: '1/2', customAmount: '', unit: '本' },
@@ -599,7 +602,7 @@
         {
           id: 'rec_002',
           title: '豚こま切れ肉とキャベツの味噌バター炒め',
-          category: '主菜',
+          category: '肉',
           ingredients: [
             { group: '', kind: '肉', name: '豚こま切れ肉', amount: '250', customAmount: '', unit: 'g' },
             { group: '', kind: '野菜', name: 'キャベツ', amount: '1/4', customAmount: '', unit: '玉' },
@@ -613,7 +616,7 @@
         {
           id: 'rec_003',
           title: 'さば缶とトマトのチーズ焼き',
-          category: '主菜',
+          category: '魚',
           ingredients: [
             { group: '', kind: '魚', name: 'さば水煮缶', amount: '1', customAmount: '', unit: '缶' },
             { group: '', kind: '野菜', name: 'トマト', amount: '1/2', customAmount: '', unit: '個' },
@@ -626,7 +629,7 @@
         {
           id: 'rec_004',
           title: '梅と板こんにゃくの炒め煮',
-          category: '副菜',
+          category: '野菜・副菜',
           ingredients: [
             { group: '', kind: 'その他', name: '板こんにゃく', amount: '1', customAmount: '', unit: '枚' },
             { group: '', kind: 'その他', name: '梅干し', amount: '2', customAmount: '', unit: '個' },
@@ -691,13 +694,40 @@
       return 'その他';
     }
 
+    function normalizeCategory(rawCat, title = '', ingredients = []) {
+      const cat = cleanStr(rawCat);
+      if (RECIPE_CATEGORIES.includes(cat)) return cat;
+      if (cat === '汁物') return '汁物・鍋';
+      if (cat === '副菜' || cat === '野菜') return '野菜・副菜';
+
+      const ingNames = (Array.isArray(ingredients) ? ingredients : [])
+        .map((i) => cleanStr(i && i.name))
+        .join(' ');
+      const text = `${cleanStr(title)} ${ingNames}`;
+
+      if (/うどん|そば|ラーメン|パスタ|スパゲティ|焼きそば|そうめん|中華麺/.test(text) && !/サラダ/.test(text)) {
+        return '麺類';
+      }
+      if (/丼|カレー|チャーハン|炊き込みご飯|リゾット|おにぎり|オムライス|ごはん/.test(text)) {
+        return 'ごはんもの';
+      }
+      if (/汁|スープ|味噌汁|みそ汁|鍋|ポトフ|シチュー|けんちん/.test(text)) {
+        return '汁物・鍋';
+      }
+      if (cat === '主菜') {
+        if (/肉|豚|鶏|牛|ひき肉|ベーコン|ウインナー|ハム/.test(text)) return '肉';
+        if (/魚|さば|鯖|鮭|サーモン|いわし|あじ|ぶり|鯛|えび|いか|たこ|ツナ/.test(text)) return '魚';
+        return 'その他';
+      }
+
+      return 'その他';
+    }
+
     function normalizeRecipes(list) {
       if (!Array.isArray(list)) return [];
-      return list.map((r, idx) => ({
-        id: cleanStr(r && r.id) || `rec_${idx + 1}`,
-        title: cleanStr(r && r.title) || '無題のレシピ',
-        category: cleanStr(r && r.category) || '主菜',
-        ingredients: Array.isArray(r && r.ingredients)
+      return list.map((r, idx) => {
+        const title = cleanStr(r && r.title) || '無題のレシピ';
+        const ingredients = Array.isArray(r && r.ingredients)
           ? r.ingredients.map((ing) => {
               const name = cleanStr(ing && ing.name);
               const rawKind = cleanStr(ing && (ing.kind || ing.foodType || ing.category));
@@ -710,11 +740,46 @@
                 unit: cleanStr(ing && ing.unit)
               };
             })
-          : [],
-        steps: cleanStr(r && r.steps),
-        memo: cleanStr(r && r.memo),
-        url: cleanStr(r && r.url)
-      }));
+          : [];
+        return {
+          id: cleanStr(r && r.id) || `rec_${idx + 1}`,
+          title,
+          category: normalizeCategory(r && r.category, title, ingredients),
+          ingredients,
+          steps: cleanStr(r && r.steps),
+          memo: cleanStr(r && r.memo),
+          url: cleanStr(r && r.url)
+        };
+      });
+    }
+
+    function initCategoryUi() {
+      const pillsEl = document.getElementById('categoryPills');
+      if (pillsEl) {
+        const allCats = ['すべて', ...RECIPE_CATEGORIES];
+        pillsEl.innerHTML = allCats
+          .map((cat) => {
+            const activeClass = cat === activeCategory ? 'active' : '';
+            return `<button type="button" class="pill ${activeClass}" data-cat="${escapeAttr(cat)}">${escapeHtml(cat)}</button>`;
+          })
+          .join('');
+
+        pillsEl.querySelectorAll('.pill').forEach((pill) => {
+          pill.addEventListener('click', () => {
+            pillsEl.querySelectorAll('.pill').forEach((p) => p.classList.remove('active'));
+            pill.classList.add('active');
+            activeCategory = pill.dataset.cat;
+            renderRecipes();
+          });
+        });
+      }
+
+      const formCatSelect = document.getElementById('recipeCategoryInput');
+      if (formCatSelect) {
+        formCatSelect.innerHTML = RECIPE_CATEGORIES
+          .map((cat) => `<option value="${escapeAttr(cat)}">${escapeHtml(cat)}</option>`)
+          .join('');
+      }
     }
 
     function loadLocalState() {
@@ -923,7 +988,8 @@
       const listEl = document.getElementById('recipeList');
 
       const filtered = state.recipes.filter((r) => {
-        const catMatch = activeCategory === 'すべて' || r.category === activeCategory;
+        const cat = normalizeCategory(r.category, r.title, r.ingredients);
+        const catMatch = activeCategory === 'すべて' || cat === activeCategory;
         if (!catMatch) return false;
         if (!q) return true;
         const ingText = (r.ingredients || []).map((i) => `${i.name} ${i.kind || ''}`).join(' ').toLowerCase();
@@ -942,13 +1008,14 @@
 
       listEl.innerHTML = filtered
         .map((r) => {
+          const cat = normalizeCategory(r.category, r.title, r.ingredients);
           const count = (r.ingredients || []).length;
           return `
             <div class="recipe-item" data-id="${escapeHtml(r.id)}">
               <div>
                 <div class="recipe-title">${escapeHtml(r.title)}</div>
                 <div class="recipe-meta">
-                  <span class="badge">${escapeHtml(r.category || 'その他')}</span>
+                  <span class="badge">${escapeHtml(cat)}</span>
                   <span>材料 ${count}点</span>
                   ${r.memo ? '<span>📝 メモあり</span>' : ''}
                   ${r.url ? '<span>🔗 リンクあり</span>' : ''}
@@ -970,6 +1037,7 @@
       if (!recipe) return;
       currentDetailId = id;
 
+      const cat = normalizeCategory(recipe.category, recipe.title, recipe.ingredients);
       document.getElementById('detailTitle').textContent = recipe.title;
       const ingHtml = (recipe.ingredients || [])
         .map((ing) => {
@@ -989,7 +1057,7 @@
         : '';
 
       document.getElementById('detailBody').innerHTML = `
-        <div class="field"><span class="badge">${escapeHtml(recipe.category || 'その他')}</span></div>
+        <div class="field"><span class="badge">${escapeHtml(cat)}</span></div>
         <div class="field">
           <label>材料</label>
           <ul style="margin:4px 0 0 18px;padding:0;">${ingHtml || '<li>材料なし</li>'}</ul>
@@ -1011,7 +1079,10 @@
       document.getElementById('formTitle').textContent = isEdit ? 'レシピを編集' : 'レシピを追加';
       document.getElementById('editRecipeId').value = isEdit ? recipe.id : '';
       document.getElementById('recipeTitleInput').value = isEdit ? recipe.title : '';
-      document.getElementById('recipeCategoryInput').value = isEdit ? (recipe.category || '主菜') : '主菜';
+      const initialCat = isEdit
+        ? normalizeCategory(recipe.category, recipe.title, recipe.ingredients)
+        : '肉';
+      document.getElementById('recipeCategoryInput').value = initialCat;
       document.getElementById('recipeStepsInput').value = isEdit ? (recipe.steps || '') : '';
       document.getElementById('recipeMemoInput').value = isEdit ? (recipe.memo || '') : '';
       document.getElementById('recipeUrlInput').value = isEdit ? (recipe.url || '') : '';
@@ -1089,7 +1160,7 @@
       const hint = document.getElementById('weekHintText');
       if (btn) btn.textContent = `🛒 第${activeWeek}週を買い物リストへ反映`;
       if (hint) {
-        hint.textContent = `現在「第${activeWeek}週」を表示中（1か月＝第1〜4週）。買い物へ行く週を選んで「第${activeWeek}週を買い物リストへ反映」を押すと、その1週間分だけ買い物リストへ集計されます。`;
+        hint.textContent = `現在「第${activeWeek}週」を表示中（1か月＝第1〜4週）。「バランス良く作成」は肉・魚・ごはんもの・麺類と野菜・副菜・汁物・鍋を1週間単位で組みます。`;
       }
     }
 
@@ -1098,27 +1169,31 @@
       const grid = document.getElementById('mealGrid');
       const recipeOptions = [
         '<option value="">-- 未選択 --</option>',
-        ...state.recipes.map(
-          (r) => `<option value="${escapeAttr(r.id)}">${escapeHtml(r.title)}</option>`
-        )
+        '<option value="__ONE_DISH__">（1品完結・副菜なし）</option>',
+        ...state.recipes.map((r) => {
+          const cat = normalizeCategory(r.category, r.title, r.ingredients);
+          return `<option value="${escapeAttr(r.id)}">[${escapeHtml(cat)}] ${escapeHtml(r.title)}</option>`;
+        })
       ].join('');
 
       grid.innerHTML = DAYS.map((day, idx) => {
         const dayNum = (activeWeek - 1) * 7 + idx + 1;
         const key = getMealKey(activeWeek, day);
-        const dayMeals = state.meals[key] || { main: '', side: '' };
         return `
           <div class="meal-day">
-            <div class="meal-day-head"><span>第${activeWeek}週 ${day}曜日（${dayNum}日目）</span></div>
+            <div class="meal-day-head">
+              <span>第${activeWeek}週 ${day}曜日（${dayNum}日目）</span>
+              <button type="button" class="btn-secondary btn-mini btn-shuffle-day" data-key="${escapeAttr(key)}" title="この日だけ再抽選">🎲 変更</button>
+            </div>
             <div class="meal-slots">
               <div>
-                <label class="hint" style="display:block;margin-bottom:3px;">主菜・メイン</label>
+                <label class="hint" style="display:block;margin-bottom:3px;">メイン（肉・魚・ごはん・麺・鍋など）</label>
                 <select class="meal-select" data-key="${escapeAttr(key)}" data-slot="main">
                   ${recipeOptions}
                 </select>
               </div>
               <div>
-                <label class="hint" style="display:block;margin-bottom:3px;">副菜・汁物など</label>
+                <label class="hint" style="display:block;margin-bottom:3px;">サブ（野菜・副菜・汁物・1品完結）</label>
                 <select class="meal-select" data-key="${escapeAttr(key)}" data-slot="side">
                   ${recipeOptions}
                 </select>
@@ -1138,37 +1213,139 @@
           saveLocalState();
         });
       });
+
+      grid.querySelectorAll('.btn-shuffle-day').forEach((btn) => {
+        btn.addEventListener('click', () => shuffleSingleDayMeal(btn.dataset.key));
+      });
+    }
+
+    function getRecipesByCategory(cat) {
+      return state.recipes.filter(
+        (r) => normalizeCategory(r.category, r.title, r.ingredients) === cat
+      );
+    }
+
+    function pickRecipeAvoidingRecent(pool, recentIds, fallbackPool) {
+      const candidates = (Array.isArray(pool) && pool.length > 0)
+        ? pool
+        : (Array.isArray(fallbackPool) && fallbackPool.length > 0 ? fallbackPool : state.recipes);
+      if (!candidates || candidates.length === 0) return '';
+
+      const recentSet = new Set(recentIds || []);
+      const fresh = candidates.filter((r) => !recentSet.has(r.id));
+      const source = fresh.length > 0 ? fresh : candidates;
+      const picked = source[Math.floor(Math.random() * source.length)];
+      return picked ? picked.id : '';
+    }
+
+    function shuffleSingleDayMeal(dayKey) {
+      if (state.recipes.length === 0) return;
+      const current = state.meals[dayKey] || { main: '', side: '' };
+      const recentIds = Object.values(state.meals || {})
+        .flatMap((m) => [m && m.main, m && m.side])
+        .filter((id) => id && id !== '__ONE_DISH__')
+        .slice(-14);
+
+      const mainCats = ['肉', '魚', 'ごはんもの', '麺類', '汁物・鍋'];
+      const chosenMainCat = mainCats[Math.floor(Math.random() * mainCats.length)];
+      const newMainId = pickRecipeAvoidingRecent(
+        getRecipesByCategory(chosenMainCat),
+        recentIds,
+        state.recipes
+      );
+      const newMainRecipe = state.recipes.find((r) => r.id === newMainId);
+      const newMainCat = newMainRecipe
+        ? normalizeCategory(newMainRecipe.category, newMainRecipe.title, newMainRecipe.ingredients)
+        : chosenMainCat;
+
+      let newSideId = '';
+      if (ONE_DISH_CATEGORIES.includes(newMainCat) && Math.random() < 0.65) {
+        newSideId = '__ONE_DISH__';
+      } else {
+        const subPool = [
+          ...getRecipesByCategory('野菜・副菜'),
+          ...getRecipesByCategory('汁物・鍋'),
+          ...getRecipesByCategory('その他')
+        ];
+        newSideId = pickRecipeAvoidingRecent(subPool, [...recentIds, newMainId], state.recipes);
+      }
+
+      state.meals[dayKey] = {
+        main: newMainId || current.main || '',
+        side: newSideId || current.side || ''
+      };
+      saveLocalState();
+      renderMeals();
     }
 
     function autoFillMonthMeals() {
       if (state.recipes.length === 0) return;
-      const mains = state.recipes.filter((r) => r.category === '主菜');
-      const sides = state.recipes.filter((r) => r.category !== '主菜');
-      const mainPool = mains.length > 0 ? mains : state.recipes;
-      const sidePool = sides.length > 0 ? sides : state.recipes;
 
-      let i = 0;
+      const byCat = {
+        肉: getRecipesByCategory('肉'),
+        魚: getRecipesByCategory('魚'),
+        '野菜・副菜': getRecipesByCategory('野菜・副菜'),
+        '汁物・鍋': getRecipesByCategory('汁物・鍋'),
+        ごはんもの: getRecipesByCategory('ごはんもの'),
+        麺類: getRecipesByCategory('麺類'),
+        その他: getRecipesByCategory('その他')
+      };
+
+      // 1週間（月〜日）の基本バランス：
+      // 肉3日・魚2日・ごはんもの1日・麺類1日（必要に応じて存在するカテゴリへフォールバック）
+      const weeklyMainPlan = ['肉', '魚', '肉', 'ごはんもの', '魚', '肉', '麺類'];
+      const recentIds = [];
+
       WEEKS.forEach((w) => {
-        DAYS.forEach((d) => {
+        DAYS.forEach((d, dayIdx) => {
           const key = getMealKey(w, d);
+          const targetCat = weeklyMainPlan[dayIdx % weeklyMainPlan.length];
+          const primaryPool = byCat[targetCat] && byCat[targetCat].length > 0
+            ? byCat[targetCat]
+            : [
+                ...byCat['肉'],
+                ...byCat['魚'],
+                ...byCat['ごはんもの'],
+                ...byCat['麺類'],
+                ...state.recipes
+              ];
+
+          const mainId = pickRecipeAvoidingRecent(primaryPool, recentIds.slice(-10), state.recipes);
+          if (mainId) recentIds.push(mainId);
+
+          const mainRecipe = state.recipes.find((r) => r.id === mainId);
+          const actualMainCat = mainRecipe
+            ? normalizeCategory(mainRecipe.category, mainRecipe.title, mainRecipe.ingredients)
+            : targetCat;
+
+          let sideId = '';
+          if (ONE_DISH_CATEGORIES.includes(actualMainCat) && (dayIdx === 3 || dayIdx === 6)) {
+            sideId = '__ONE_DISH__';
+          } else {
+            const subPool = (dayIdx % 2 === 1 && byCat['汁物・鍋'].length > 0)
+              ? [...byCat['汁物・鍋'], ...byCat['野菜・副菜']]
+              : [...byCat['野菜・副菜'], ...byCat['汁物・鍋'], ...byCat['その他']];
+            sideId = pickRecipeAvoidingRecent(subPool, recentIds.slice(-10), state.recipes);
+            if (sideId) recentIds.push(sideId);
+          }
+
           state.meals[key] = {
-            main: mainPool[i % mainPool.length].id,
-            side: sidePool[i % sidePool.length].id
+            main: mainId,
+            side: sideId
           };
-          i += 1;
         });
       });
 
       saveLocalState();
       renderMeals();
-      alert('第1週〜第4週（1か月分）の献立を作成しました！');
+      alert('肉・魚・ごはんもの・麺類・野菜・副菜・汁物・鍋のバランスを考慮して1か月分を作成しました！');
     }
 
     function reflectActiveWeekToShopping() {
       const keys = DAYS.map((d) => getMealKey(activeWeek, d));
       const hasAny = keys.some((k) => {
         const m = state.meals[k];
-        return m && (m.main || m.side);
+        return m && ((m.main && m.main !== '__ONE_DISH__') || (m.side && m.side !== '__ONE_DISH__'));
       });
 
       if (!hasAny) {
@@ -1229,7 +1406,7 @@
         const dayMeals = state.meals[key] || {};
         ['main', 'side'].forEach((slot) => {
           const recId = dayMeals[slot];
-          if (!recId) return;
+          if (!recId || recId === '__ONE_DISH__') return;
           const recipe = state.recipes.find((r) => r.id === recId);
           if (!recipe) return;
           (recipe.ingredients || []).forEach((ing) => {
@@ -1521,15 +1698,6 @@
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    document.querySelectorAll('#categoryPills .pill').forEach((pill) => {
-      pill.addEventListener('click', () => {
-        document.querySelectorAll('#categoryPills .pill').forEach((p) => p.classList.remove('active'));
-        pill.classList.add('active');
-        activeCategory = pill.dataset.cat;
-        renderRecipes();
-      });
-    });
-
     document.querySelectorAll('#weekPills .pill').forEach((pill) => {
       pill.addEventListener('click', () => {
         document.querySelectorAll('#weekPills .pill').forEach((p) => p.classList.remove('active'));
@@ -1588,7 +1756,7 @@
       const payload = {
         id: editId || `rec_${Date.now()}`,
         title,
-        category: cleanStr(document.getElementById('recipeCategoryInput').value) || '主菜',
+        category: normalizeCategory(document.getElementById('recipeCategoryInput').value, title, ingredients),
         ingredients,
         steps: cleanStr(document.getElementById('recipeStepsInput').value),
         memo: cleanStr(document.getElementById('recipeMemoInput').value),
@@ -1688,6 +1856,7 @@
       saveToCloud(true);
     });
 
+    initCategoryUi();
     initCustomShopKindOptions();
     syncSettingsInputs();
     renderAllViews();
