@@ -454,6 +454,16 @@
       </div>
 
       <div class="card">
+        <h2 class="card-title">✨ 既存レシピのグループ区分（A / 〇）一括自動推定</h2>
+        <p class="hint" style="margin-top:0;margin-bottom:12px;">
+          作り方やメモに「Aを混ぜる」「〇と合わせる」などの記述があるのに材料のグループ欄が空欄（－）になっているレシピを探し、該当しそうな調味料・材料に「A」「〇」を自動セットします。実行後は「☁️ 共有保存」を押してください。
+        </p>
+        <div class="row-actions">
+          <button type="button" class="btn-primary" id="btnBulkInferGroups">✨ 全レシピの「A」「〇」を一括推定・反映</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h2 class="card-title">📄 レシピJSONの読み込み・書き出し</h2>
         <p class="hint" style="margin-top:0;margin-bottom:12px;">
           お手元のレシピJSONファイルを読み込むと、端末とクラウドに反映できます。現在のデータをJSONファイルとして保存することもできます。
@@ -503,7 +513,10 @@
         <div class="field">
           <label>材料（グループ「－/〇/A」・区分・材料名・数量・カスタム・単位）</label>
           <div id="ingredientsContainer"></div>
-          <button type="button" class="btn-secondary" id="btnAddIngredient">+ 材料行を追加</button>
+          <div class="row-actions">
+            <button type="button" class="btn-secondary" id="btnAddIngredient">+ 材料行を追加</button>
+            <button type="button" class="btn-secondary" id="btnInferCurrentRecipe">✨ 手順からA/〇を自動推定</button>
+          </div>
         </div>
         <div class="field">
           <label for="recipeStepsInput">作り方・手順</label>
@@ -668,6 +681,14 @@
       return s;
     }
 
+    function normalizeGroupSymbol(rawGroup) {
+      const g = cleanStr(rawGroup);
+      if (!g) return '';
+      if (g === 'A' || g === 'Ａ') return 'A';
+      if (g === '〇' || g === '○' || g === '◯' || g === 'o' || g === 'O') return '〇';
+      return '';
+    }
+
     function guessShopKind(name, rawKind) {
       const n = cleanStr(name);
       const rk = cleanStr(rawKind);
@@ -732,7 +753,7 @@
               const name = cleanStr(ing && ing.name);
               const rawKind = cleanStr(ing && (ing.kind || ing.foodType || ing.category));
               return {
-                group: cleanStr(ing && ing.group),
+                group: normalizeGroupSymbol(ing && ing.group),
                 kind: guessShopKind(name, rawKind),
                 name,
                 amount: cleanStr(ing && ing.amount),
@@ -751,6 +772,184 @@
           url: cleanStr(r && r.url)
         };
       });
+    }
+
+    // 手順・メモ・材料名から「A」「〇」を自動推定して空欄行だけ補完
+    function inferIngredientGroupsForRecipe(recipe) {
+      const stepsText = `${cleanStr(recipe && recipe.steps)}\n${cleanStr(recipe && recipe.memo)}`;
+      const ingredients = Array.isArray(recipe && recipe.ingredients)
+        ? recipe.ingredients.map((ing) => ({ ...ing }))
+        : [];
+
+      if (ingredients.length === 0) {
+        return { ingredients, updatedCount: 0 };
+      }
+
+      // まず材料名自体に「A醤油」「〇みりん」「[A]砂糖」などが付いている場合を抽出
+      let updatedCount = 0;
+      ingredients.forEach((ing) => {
+        const m = cleanStr(ing.name).match(/^[【\[\(（]?\s*([AＡ〇○◯])\s*[】\]\)）]?\s*(.+)$/);
+        if (m) {
+          const sym = normalizeGroupSymbol(m[1]);
+          const strippedName = cleanStr(m[2]);
+          if (sym && !normalizeGroupSymbol(ing.group)) {
+            ing.group = sym;
+            updatedCount += 1;
+          }
+          if (strippedName) {
+            ing.name = strippedName;
+          }
+        }
+      });
+
+      const hasAInText = /(?:^|[\s、。・「（\(【])(?:A|Ａ)(?:を|と|に|で|の|、|・|を混ぜ|を合わ|を加え|を絡め|を回しかけ|を入れ)/.test(stepsText);
+      const hasCircleInText = /(?:^|[\s、。・「（\(【])(?:〇|○|◯)(?:を|と|に|で|の|、|・|を混ぜ|を合わ|を加え|を絡め|を回しかけ|を入れ)/.test(stepsText);
+
+      const mentionedSymbols = [];
+      if (hasAInText) {
+        const idxA = stepsText.search(/(?:A|Ａ)(?:を|と|に|で|の|、|・)/);
+        mentionedSymbols.push({ symbol: 'A', pos: idxA >= 0 ? idxA : 9999 });
+      }
+      if (hasCircleInText) {
+        const idxO = stepsText.search(/(?:〇|○|◯)(?:を|と|に|で|の|、|・)/);
+        mentionedSymbols.push({ symbol: '〇', pos: idxO >= 0 ? idxO : 9999 });
+      }
+      mentionedSymbols.sort((a, b) => a.pos - b.pos);
+
+      if (mentionedSymbols.length === 0) {
+        return { ingredients, updatedCount };
+      }
+
+      // すでに一部に記号が入っている場合は、その記号の隣り合う調味料ブロックへ補完
+      const existingA = ingredients.some((i) => normalizeGroupSymbol(i.group) === 'A');
+      const existingO = ingredients.some((i) => normalizeGroupSymbol(i.group) === '〇');
+
+      if (mentionedSymbols.length === 1) {
+        const targetSym = mentionedSymbols[0].symbol;
+        const alreadyHasTarget = targetSym === 'A' ? existingA : existingO;
+
+        // 調味料・薬味系（ただし最初に炒めるサラダ油/ごま油単品は除外しやすいように調整）
+        const seasoningIndices = [];
+        ingredients.forEach((ing, idx) => {
+          const g = normalizeGroupSymbol(ing.group);
+          if (g) return;
+          const kind = guessShopKind(ing.name, ing.kind);
+          const isSpiceOrMix = kind === '調味料' || /にんにく|しょうが|生姜|ねぎ|葱|ごま|レモン汁|片栗粉|小麦粉/.test(ing.name);
+          const isCookingOilOnly = /^(サラダ油|オリーブオイル|炒め油)$/.test(cleanStr(ing.name));
+          if (isSpiceOrMix && !isCookingOilOnly) {
+            seasoningIndices.push(idx);
+          }
+        });
+
+        if (!alreadyHasTarget && seasoningIndices.length >= 2) {
+          seasoningIndices.forEach((idx) => {
+            ingredients[idx].group = targetSym;
+            updatedCount += 1;
+          });
+        } else if (alreadyHasTarget) {
+          // 既に1〜2個だけA/〇が付いている場合、連続する未設定調味料にも同じ記号を補完
+          for (let i = 0; i < ingredients.length; i++) {
+            const g = normalizeGroupSymbol(ingredients[i].group);
+            if (g) continue;
+            const kind = guessShopKind(ingredients[i].name, ingredients[i].kind);
+            if (kind !== '調味料') continue;
+            const prevG = i > 0 ? normalizeGroupSymbol(ingredients[i - 1].group) : '';
+            const nextG = i + 1 < ingredients.length ? normalizeGroupSymbol(ingredients[i + 1].group) : '';
+            if (prevG === targetSym || nextG === targetSym) {
+              ingredients[i].group = targetSym;
+              updatedCount += 1;
+            }
+          }
+        }
+      } else if (mentionedSymbols.length >= 2 && !existingA && !existingO) {
+        // Aと〇の両方が本文にある場合：連続する調味料ブロックを最大2塊に分けて登場順に割り当て
+        const blocks = [];
+        let currentBlock = [];
+        ingredients.forEach((ing, idx) => {
+          const kind = guessShopKind(ing.name, ing.kind);
+          const isCookingOilOnly = /^(サラダ油|オリーブオイル|炒め油)$/.test(cleanStr(ing.name));
+          if (kind === '調味料' && !isCookingOilOnly && !normalizeGroupSymbol(ing.group)) {
+            currentBlock.push(idx);
+          } else if (currentBlock.length > 0) {
+            blocks.push(currentBlock);
+            currentBlock = [];
+          }
+        });
+        if (currentBlock.length > 0) blocks.push(currentBlock);
+
+        blocks.slice(0, 2).forEach((blk, bIdx) => {
+          const sym = mentionedSymbols[bIdx] ? mentionedSymbols[bIdx].symbol : '';
+          if (!sym) return;
+          blk.forEach((idx) => {
+            ingredients[idx].group = sym;
+            updatedCount += 1;
+          });
+        });
+      }
+
+      return { ingredients, updatedCount };
+    }
+
+    function runBulkInferGroups() {
+      if (!Array.isArray(state.recipes) || state.recipes.length === 0) {
+        alert('レシピが登録されていません。');
+        return;
+      }
+
+      let affectedRecipes = 0;
+      let updatedRows = 0;
+
+      state.recipes = state.recipes.map((rec) => {
+        const res = inferIngredientGroupsForRecipe(rec);
+        if (res.updatedCount > 0) {
+          affectedRecipes += 1;
+          updatedRows += res.updatedCount;
+          return { ...rec, ingredients: res.ingredients };
+        }
+        return rec;
+      });
+
+      if (updatedRows === 0) {
+        alert('新しく補完できる「A」「〇」の空欄行は見つかりませんでした（すでに入力済みか、手順内にA/〇の記載がありません）。');
+        return;
+      }
+
+      saveLocalState();
+      renderAllViews();
+      alert(`${affectedRecipes}品のレシピで、合計${updatedRows}行の材料に「A」「〇」を自動反映しました！\nパートナーにも反映するには上部の「☁️ 共有保存」を押してください。`);
+    }
+
+    function inferGroupsInFormModal() {
+      const title = cleanStr(document.getElementById('recipeTitleInput').value);
+      const steps = cleanStr(document.getElementById('recipeStepsInput').value);
+      const memo = cleanStr(document.getElementById('recipeMemoInput').value);
+      const rows = Array.from(document.querySelectorAll('#ingredientsContainer .ing-row'));
+
+      const currentIngredients = rows.map((row) => ({
+        group: cleanStr(row.querySelector('.ing-group').value),
+        kind: cleanStr(row.querySelector('.ing-kind').value),
+        name: cleanStr(row.querySelector('.ing-name').value),
+        amount: cleanStr(row.querySelector('.ing-amount').value),
+        customAmount: cleanStr(row.querySelector('.ing-custom').value),
+        unit: cleanStr(row.querySelector('.ing-unit').value)
+      }));
+
+      const res = inferIngredientGroupsForRecipe({
+        title,
+        steps,
+        memo,
+        ingredients: currentIngredients
+      });
+
+      if (res.updatedCount === 0) {
+        alert('手順やメモから新しく補完できる「A」「〇」が見つかりませんでした。');
+        return;
+      }
+
+      const container = document.getElementById('ingredientsContainer');
+      container.innerHTML = '';
+      res.ingredients.forEach((ing) => addIngredientRow(ing));
+      alert(`${res.updatedCount}行の材料に「A」「〇」を自動セットしました！内容を確認して「保存する」を押してください。`);
     }
 
     function initCategoryUi() {
@@ -1041,7 +1240,8 @@
       document.getElementById('detailTitle').textContent = recipe.title;
       const ingHtml = (recipe.ingredients || [])
         .map((ing) => {
-          const prefix = ing.group ? `【${escapeHtml(ing.group)}】` : '';
+          const g = normalizeGroupSymbol(ing.group);
+          const prefix = g ? `【${escapeHtml(g)}】` : '';
           const kind = escapeHtml(guessShopKind(ing.name, ing.kind));
           const amt = formatIngredientAmount(ing);
           return `<li>[${kind}] ${prefix}${escapeHtml(ing.name)}${amt ? `：${escapeHtml(amt)}` : ''}</li>`;
@@ -1102,7 +1302,7 @@
       const div = document.createElement('div');
       div.className = 'ing-row';
 
-      const groupVal = cleanStr(data.group);
+      const groupVal = normalizeGroupSymbol(data.group);
       const nameVal = cleanStr(data.name);
       const kindVal = guessShopKind(nameVal, cleanStr(data.kind));
       const amountVal = cleanStr(data.amount) || '1';
@@ -1291,8 +1491,6 @@
         その他: getRecipesByCategory('その他')
       };
 
-      // 1週間（月〜日）の基本バランス：
-      // 肉3日・魚2日・ごはんもの1日・麺類1日（必要に応じて存在するカテゴリへフォールバック）
       const weeklyMainPlan = ['肉', '魚', '肉', 'ごはんもの', '魚', '肉', '麺類'];
       const recentIds = [];
 
@@ -1719,6 +1917,8 @@
       document.getElementById('formModal').classList.remove('open');
     });
     document.getElementById('btnAddIngredient').addEventListener('click', () => addIngredientRow());
+    document.getElementById('btnInferCurrentRecipe').addEventListener('click', inferGroupsInFormModal);
+    document.getElementById('btnBulkInferGroups').addEventListener('click', runBulkInferGroups);
 
     document.getElementById('btnEditRecipe').addEventListener('click', () => {
       const recipe = state.recipes.find((r) => r.id === currentDetailId);
@@ -1742,7 +1942,7 @@
       const ingredients = [];
       document.querySelectorAll('#ingredientsContainer .ing-row').forEach((row) => {
         const name = cleanStr(row.querySelector('.ing-name').value);
-        const group = cleanStr(row.querySelector('.ing-group').value);
+        const group = normalizeGroupSymbol(row.querySelector('.ing-group').value);
         const kind = cleanStr(row.querySelector('.ing-kind').value);
         const amount = cleanStr(row.querySelector('.ing-amount').value);
         const customAmount = cleanStr(row.querySelector('.ing-custom').value);
