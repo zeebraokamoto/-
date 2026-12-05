@@ -15,6 +15,12 @@
       --accent: #c85a32;
       --accent-dark: #a84522;
       --accent-soft: #fdf0ea;
+      --sat-bg: #eef5fc;
+      --sat-line: #c7dcf2;
+      --sat-ink: #255c99;
+      --sun-bg: #fdf0ef;
+      --sun-line: #f3c8c5;
+      --sun-ink: #b83227;
       --radius: 14px;
       --shadow: 0 4px 16px rgba(43, 38, 35, 0.06);
     }
@@ -127,6 +133,24 @@
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 8px;
+    }
+
+    .month-switcher {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface-soft);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 8px 12px;
+      margin-bottom: 12px;
+    }
+
+    .month-label {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--ink);
     }
 
     .search-row {
@@ -251,6 +275,16 @@
       background: var(--surface-soft);
     }
 
+    .meal-day.is-sat {
+      background: var(--sat-bg);
+      border-color: var(--sat-line);
+    }
+
+    .meal-day.is-sun {
+      background: var(--sun-bg);
+      border-color: var(--sun-line);
+    }
+
     .meal-day-head {
       font-weight: 700;
       margin-bottom: 8px;
@@ -258,6 +292,24 @@
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+    }
+
+    .day-tag {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      margin-left: 6px;
+    }
+
+    .day-tag.sat {
+      background: #dcebfa;
+      color: var(--sat-ink);
+    }
+
+    .day-tag.sun {
+      background: #fad8d5;
+      color: var(--sun-ink);
     }
 
     .meal-slots {
@@ -390,23 +442,24 @@
     <section id="tab-meals" class="tab-view" style="display:none;">
       <div class="card">
         <div class="card-title">
-          <span>📅 献立作成（1か月・4週間）</span>
+          <span>📅 献立作成</span>
           <div class="row-actions">
-            <button type="button" class="btn-secondary" id="btnAutoFillMonth">⚖️ バランス良く作成</button>
+            <button type="button" class="btn-secondary" id="btnAutoFillMonth">📅 1か月献立作成</button>
             <button type="button" class="btn-primary" id="btnReflectWeekShopping">🛒 この週を買い物リストへ反映</button>
             <button type="button" class="btn-secondary" id="btnClearMeals">クリア</button>
           </div>
         </div>
 
-        <div class="filter-pills" id="weekPills">
-          <button type="button" class="pill active" data-week="1">第1週</button>
-          <button type="button" class="pill" data-week="2">第2週</button>
-          <button type="button" class="pill" data-week="3">第3週</button>
-          <button type="button" class="pill" data-week="4">第4週</button>
+        <div class="month-switcher">
+          <button type="button" class="btn-secondary btn-mini" id="btnPrevMonth" title="前の月">◀ 前月</button>
+          <div class="month-label" id="currentMonthLabel">2026年12月</div>
+          <button type="button" class="btn-secondary btn-mini" id="btnNextMonth" title="次の月">翌月 ▶</button>
         </div>
 
+        <div class="filter-pills" id="weekPills"></div>
+
         <p class="hint" id="weekHintText" style="margin-top:0;margin-bottom:12px;">
-          1か月分（第1〜4週）の献立を作成し、買い物へ行く週を選んで「🛒 この週を買い物リストへ反映」を押してください。
+          カレンダーの週（第5週まで自動対応）ごとに献立を作成・確認できます。
         </p>
         <div class="meal-grid" id="mealGrid"></div>
       </div>
@@ -561,9 +614,7 @@
     ];
 
     const ONE_DISH_CATEGORIES = ['ごはんもの', '麺類', '汁物・鍋'];
-
-    const WEEKS = [1, 2, 3, 4];
-    const DAYS = ['月', '火', '水', '木', '金', '土', '日'];
+    const WEEKDAY_NAMES = ['日', '月', '火', '水', '木', '金', '土'];
 
     const SHOP_KINDS = [
       '果物',
@@ -655,6 +706,7 @@
         }
       ],
       meals: {},
+      reflectedMonthKey: '',
       reflectedWeek: null,
       reflectedMealKeys: [],
       customShopping: [],
@@ -668,9 +720,13 @@
       return JSON.parse(JSON.stringify(SEED_DATA));
     }
 
+    const nowInit = new Date();
+    let activeYear = nowInit.getFullYear();
+    let activeMonth = nowInit.getMonth() + 1; // 1〜12
+    let activeWeek = 1;
+
     let state = loadLocalState();
     let activeCategory = 'すべて';
-    let activeWeek = 1;
     let currentDetailId = null;
     let isSavingCloud = false;
 
@@ -679,6 +735,56 @@
       const s = String(val).trim();
       if (!s || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return '';
       return s;
+    }
+
+    function formatMonthKey(year, month) {
+      return `${year}-${String(month).padStart(2, '0')}`;
+    }
+
+    function formatMonthLabel(year, month) {
+      return `${year}年${month}月`;
+    }
+
+    // カレンダー週（月曜始まり）をその月の実日付で生成（4〜6週に自動対応）
+    function buildCalendarWeeks(year, month) {
+      const daysInMonth = new Date(year, month, 0).getDate();
+      const weeks = [];
+      let currentWeekDays = [];
+      let weekNum = 1;
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dt = new Date(year, month - 1, day);
+        const dow = dt.getDay(); // 0:日, 1:月 ... 6:土
+        const dowName = WEEKDAY_NAMES[dow];
+        const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const shortDate = `${month}/${day}(${dowName})`;
+
+        currentWeekDays.push({
+          year,
+          month,
+          day,
+          dow,
+          dowName,
+          dateKey,
+          shortDate
+        });
+
+        // 日曜または月末で1週区切り
+        if (dow === 0 || day === daysInMonth) {
+          const first = currentWeekDays[0];
+          const last = currentWeekDays[currentWeekDays.length - 1];
+          weeks.push({
+            weekNum,
+            label: `第${weekNum}週`,
+            rangeLabel: `${first.month}/${first.day}〜${last.month}/${last.day}`,
+            days: currentWeekDays
+          });
+          weekNum += 1;
+          currentWeekDays = [];
+        }
+      }
+
+      return weeks;
     }
 
     function normalizeGroupSymbol(rawGroup) {
@@ -785,7 +891,6 @@
         return { ingredients, updatedCount: 0 };
       }
 
-      // まず材料名自体に「A醤油」「〇みりん」「[A]砂糖」などが付いている場合を抽出
       let updatedCount = 0;
       ingredients.forEach((ing) => {
         const m = cleanStr(ing.name).match(/^[【\[\(（]?\s*([AＡ〇○◯])\s*[】\]\)）]?\s*(.+)$/);
@@ -820,7 +925,6 @@
         return { ingredients, updatedCount };
       }
 
-      // すでに一部に記号が入っている場合は、その記号の隣り合う調味料ブロックへ補完
       const existingA = ingredients.some((i) => normalizeGroupSymbol(i.group) === 'A');
       const existingO = ingredients.some((i) => normalizeGroupSymbol(i.group) === '〇');
 
@@ -828,7 +932,6 @@
         const targetSym = mentionedSymbols[0].symbol;
         const alreadyHasTarget = targetSym === 'A' ? existingA : existingO;
 
-        // 調味料・薬味系（ただし最初に炒めるサラダ油/ごま油単品は除外しやすいように調整）
         const seasoningIndices = [];
         ingredients.forEach((ing, idx) => {
           const g = normalizeGroupSymbol(ing.group);
@@ -847,7 +950,6 @@
             updatedCount += 1;
           });
         } else if (alreadyHasTarget) {
-          // 既に1〜2個だけA/〇が付いている場合、連続する未設定調味料にも同じ記号を補完
           for (let i = 0; i < ingredients.length; i++) {
             const g = normalizeGroupSymbol(ingredients[i].group);
             if (g) continue;
@@ -862,7 +964,6 @@
           }
         }
       } else if (mentionedSymbols.length >= 2 && !existingA && !existingO) {
-        // Aと〇の両方が本文にある場合：連続する調味料ブロックを最大2塊に分けて登場順に割り当て
         const blocks = [];
         let currentBlock = [];
         ingredients.forEach((ing, idx) => {
@@ -995,6 +1096,7 @@
             ? normalizeRecipes(parsed.recipes)
             : cloneSeed().recipes,
           meals: parsed && parsed.meals && typeof parsed.meals === 'object' ? parsed.meals : {},
+          reflectedMonthKey: cleanStr(parsed && parsed.reflectedMonthKey),
           reflectedWeek: (parsed && parsed.reflectedWeek) || null,
           reflectedMealKeys: Array.isArray(parsed && parsed.reflectedMealKeys) ? parsed.reflectedMealKeys : [],
           customShopping: Array.isArray(parsed && parsed.customShopping)
@@ -1351,22 +1453,66 @@
       container.appendChild(div);
     }
 
-    function getMealKey(week, day) {
-      return `w${week}_${day}`;
+    function shiftActiveMonth(delta) {
+      const dt = new Date(activeYear, activeMonth - 1 + delta, 1);
+      activeYear = dt.getFullYear();
+      activeMonth = dt.getMonth() + 1;
+      activeWeek = 1;
+      renderMeals();
     }
 
-    function updateWeekButtonsAndHint() {
+    function renderWeekPills(weeks) {
+      const pillsEl = document.getElementById('weekPills');
+      if (!pillsEl) return;
+      if (activeWeek > weeks.length) {
+        activeWeek = 1;
+      }
+
+      pillsEl.innerHTML = weeks
+        .map((w) => {
+          const isActive = w.weekNum === activeWeek ? 'active' : '';
+          return `<button type="button" class="pill ${isActive}" data-week="${w.weekNum}">${escapeHtml(w.label)}（${escapeHtml(w.rangeLabel)}）</button>`;
+        })
+        .join('');
+
+      pillsEl.querySelectorAll('.pill').forEach((pill) => {
+        pill.addEventListener('click', () => {
+          pillsEl.querySelectorAll('.pill').forEach((p) => p.classList.remove('active'));
+          pill.classList.add('active');
+          activeWeek = Number(pill.dataset.week);
+          renderMeals();
+        });
+      });
+    }
+
+    function updateWeekButtonsAndHint(weeks) {
+      const monthLabelEl = document.getElementById('currentMonthLabel');
+      if (monthLabelEl) {
+        monthLabelEl.textContent = formatMonthLabel(activeYear, activeMonth);
+      }
+
       const btn = document.getElementById('btnReflectWeekShopping');
       const hint = document.getElementById('weekHintText');
+      const currentWeekObj = weeks.find((w) => w.weekNum === activeWeek) || weeks[0];
+
       if (btn) btn.textContent = `🛒 第${activeWeek}週を買い物リストへ反映`;
-      if (hint) {
-        hint.textContent = `現在「第${activeWeek}週」を表示中（1か月＝第1〜4週）。「バランス良く作成」は肉・魚・ごはんもの・麺類と野菜・副菜・汁物・鍋を1週間単位で組みます。`;
+      if (hint && currentWeekObj) {
+        hint.textContent = `${formatMonthLabel(activeYear, activeMonth)}は全${weeks.length}週です。現在「${currentWeekObj.label}（${currentWeekObj.rangeLabel}）」を表示中。`;
       }
     }
 
     function renderMeals() {
-      updateWeekButtonsAndHint();
+      const weeks = buildCalendarWeeks(activeYear, activeMonth);
+      renderWeekPills(weeks);
+      updateWeekButtonsAndHint(weeks);
+
       const grid = document.getElementById('mealGrid');
+      const currentWeekObj = weeks.find((w) => w.weekNum === activeWeek) || weeks[0];
+      if (!currentWeekObj) {
+        grid.innerHTML = '<div class="empty">表示できる日付がありません。</div>';
+        return;
+      }
+
       const recipeOptions = [
         '<option value="">-- 未選択 --</option>',
         '<option value="__ONE_DISH__">（1品完結・副菜なし）</option>',
@@ -1376,32 +1522,39 @@
         })
       ].join('');
 
-      grid.innerHTML = DAYS.map((day, idx) => {
-        const dayNum = (activeWeek - 1) * 7 + idx + 1;
-        const key = getMealKey(activeWeek, day);
-        return `
-          <div class="meal-day">
-            <div class="meal-day-head">
-              <span>第${activeWeek}週 ${day}曜日（${dayNum}日目）</span>
-              <button type="button" class="btn-secondary btn-mini btn-shuffle-day" data-key="${escapeAttr(key)}" title="この日だけ再抽選">🎲 変更</button>
-            </div>
-            <div class="meal-slots">
-              <div>
-                <label class="hint" style="display:block;margin-bottom:3px;">メイン（肉・魚・ごはん・麺・鍋など）</label>
-                <select class="meal-select" data-key="${escapeAttr(key)}" data-slot="main">
-                  ${recipeOptions}
-                </select>
+      grid.innerHTML = currentWeekObj.days
+        .map((d) => {
+          const isSat = d.dow === 6;
+          const isSun = d.dow === 0;
+          const dayClass = isSat ? 'meal-day is-sat' : (isSun ? 'meal-day is-sun' : 'meal-day');
+          const tagHtml = isSat
+            ? '<span class="day-tag sat">土</span>'
+            : (isSun ? '<span class="day-tag sun">日</span>' : '');
+
+          return `
+            <div class="${dayClass}">
+              <div class="meal-day-head">
+                <span>${escapeHtml(d.shortDate)}${tagHtml}</span>
+                <button type="button" class="btn-secondary btn-mini btn-shuffle-day" data-key="${escapeAttr(d.dateKey)}" title="この日だけ再抽選">🎲 変更</button>
               </div>
-              <div>
-                <label class="hint" style="display:block;margin-bottom:3px;">サブ（野菜・副菜・汁物・1品完結）</label>
-                <select class="meal-select" data-key="${escapeAttr(key)}" data-slot="side">
-                  ${recipeOptions}
-                </select>
+              <div class="meal-slots">
+                <div>
+                  <label class="hint" style="display:block;margin-bottom:3px;">メイン（肉・魚・ごはん・麺・鍋など）</label>
+                  <select class="meal-select" data-key="${escapeAttr(d.dateKey)}" data-slot="main">
+                    ${recipeOptions}
+                  </select>
+                </div>
+                <div>
+                  <label class="hint" style="display:block;margin-bottom:3px;">サブ（野菜・副菜・汁物・1品完結）</label>
+                  <select class="meal-select" data-key="${escapeAttr(d.dateKey)}" data-slot="side">
+                    ${recipeOptions}
+                  </select>
+                </div>
               </div>
             </div>
-          </div>
-        `;
-      }).join('');
+          `;
+        })
+        .join('');
 
       grid.querySelectorAll('.meal-select').forEach((sel) => {
         const key = sel.dataset.key;
@@ -1481,6 +1634,7 @@
     function autoFillMonthMeals() {
       if (state.recipes.length === 0) return;
 
+      const weeks = buildCalendarWeeks(activeYear, activeMonth);
       const byCat = {
         肉: getRecipesByCategory('肉'),
         魚: getRecipesByCategory('魚'),
@@ -1494,10 +1648,9 @@
       const weeklyMainPlan = ['肉', '魚', '肉', 'ごはんもの', '魚', '肉', '麺類'];
       const recentIds = [];
 
-      WEEKS.forEach((w) => {
-        DAYS.forEach((d, dayIdx) => {
-          const key = getMealKey(w, d);
-          const targetCat = weeklyMainPlan[dayIdx % weeklyMainPlan.length];
+      weeks.forEach((w, wIdx) => {
+        w.days.forEach((d, dIdx) => {
+          const targetCat = weeklyMainPlan[dIdx % weeklyMainPlan.length];
           const primaryPool = byCat[targetCat] && byCat[targetCat].length > 0
             ? byCat[targetCat]
             : [
@@ -1517,17 +1670,17 @@
             : targetCat;
 
           let sideId = '';
-          if (ONE_DISH_CATEGORIES.includes(actualMainCat) && (dayIdx === 3 || dayIdx === 6)) {
+          if (ONE_DISH_CATEGORIES.includes(actualMainCat) && (dIdx === 3 || dIdx === 6)) {
             sideId = '__ONE_DISH__';
           } else {
-            const subPool = (dayIdx % 2 === 1 && byCat['汁物・鍋'].length > 0)
+            const subPool = (dIdx % 2 === 1 && byCat['汁物・鍋'].length > 0)
               ? [...byCat['汁物・鍋'], ...byCat['野菜・副菜']]
               : [...byCat['野菜・副菜'], ...byCat['汁物・鍋'], ...byCat['その他']];
             sideId = pickRecipeAvoidingRecent(subPool, recentIds.slice(-10), state.recipes);
             if (sideId) recentIds.push(sideId);
           }
 
-          state.meals[key] = {
+          state.meals[d.dateKey] = {
             main: mainId,
             side: sideId
           };
@@ -1536,27 +1689,32 @@
 
       saveLocalState();
       renderMeals();
-      alert('肉・魚・ごはんもの・麺類・野菜・副菜・汁物・鍋のバランスを考慮して1か月分を作成しました！');
+      alert(`${formatMonthLabel(activeYear, activeMonth)}（全${weeks.length}週）の献立をバランス良く作成しました！`);
     }
 
     function reflectActiveWeekToShopping() {
-      const keys = DAYS.map((d) => getMealKey(activeWeek, d));
+      const weeks = buildCalendarWeeks(activeYear, activeMonth);
+      const currentWeekObj = weeks.find((w) => w.weekNum === activeWeek) || weeks[0];
+      if (!currentWeekObj) return;
+
+      const keys = currentWeekObj.days.map((d) => d.dateKey);
       const hasAny = keys.some((k) => {
         const m = state.meals[k];
         return m && ((m.main && m.main !== '__ONE_DISH__') || (m.side && m.side !== '__ONE_DISH__'));
       });
 
       if (!hasAny) {
-        alert(`第${activeWeek}週の献立がまだ選択されていません。献立を選んでから押してください。`);
+        alert(`${formatMonthLabel(activeYear, activeMonth)} ${currentWeekObj.label}の献立がまだ選択されていません。`);
         return;
       }
 
+      state.reflectedMonthKey = formatMonthKey(activeYear, activeMonth);
       state.reflectedWeek = activeWeek;
       state.reflectedMealKeys = keys;
       saveLocalState();
       renderShopping();
       switchTab('shopping');
-      alert(`第${activeWeek}週の献立を買い物リストへ反映しました！`);
+      alert(`${formatMonthLabel(activeYear, activeMonth)} ${currentWeekObj.label}（${currentWeekObj.rangeLabel}）を買い物リストへ反映しました！`);
     }
 
     function renderShopping() {
@@ -1565,10 +1723,15 @@
       const activeKeys = Array.isArray(state.reflectedMealKeys) ? state.reflectedMealKeys : [];
 
       if (activeKeys.length > 0) {
+        let monthText = '';
+        if (state.reflectedMonthKey && /^\d{4}-\d{2}$/.test(state.reflectedMonthKey)) {
+          const [ry, rm] = state.reflectedMonthKey.split('-').map(Number);
+          monthText = `${formatMonthLabel(ry, rm)} `;
+        }
         const weekLabel = state.reflectedWeek ? `第${state.reflectedWeek}週` : '選択週';
-        scopeEl.textContent = `反映中：${weekLabel}（1週間分・同じ材料×同じ単位は自動合算）`;
+        scopeEl.textContent = `反映中：${monthText}${weekLabel}（同じ材料×同じ単位は自動合算）`;
       } else {
-        scopeEl.textContent = '献立タブで週を選び、「🛒 第〇週を買い物リストへ反映」を押すと1週間分の材料が合算表示されます。';
+        scopeEl.textContent = '献立タブで月と週を選び、「🛒 第〇週を買い物リストへ反映」を押すと材料が合算表示されます。';
       }
 
       const kindMap = {};
@@ -1723,6 +1886,7 @@
       return {
         recipes: normalizeRecipes(state.recipes),
         meals: state.meals && typeof state.meals === 'object' ? state.meals : {},
+        reflectedMonthKey: state.reflectedMonthKey || '',
         reflectedWeek: state.reflectedWeek || null,
         reflectedMealKeys: Array.isArray(state.reflectedMealKeys) ? state.reflectedMealKeys : [],
         customShopping: Array.isArray(state.customShopping) ? state.customShopping : [],
@@ -1743,6 +1907,7 @@
         state.recipes = normalizeRecipes(payload.recipes);
       }
       if (payload.meals && typeof payload.meals === 'object') state.meals = payload.meals;
+      if (payload.reflectedMonthKey) state.reflectedMonthKey = cleanStr(payload.reflectedMonthKey);
       if (payload.reflectedWeek) state.reflectedWeek = payload.reflectedWeek;
       if (Array.isArray(payload.reflectedMealKeys)) state.reflectedMealKeys = payload.reflectedMealKeys;
       if (Array.isArray(payload.customShopping)) {
@@ -1896,14 +2061,8 @@
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    document.querySelectorAll('#weekPills .pill').forEach((pill) => {
-      pill.addEventListener('click', () => {
-        document.querySelectorAll('#weekPills .pill').forEach((p) => p.classList.remove('active'));
-        pill.classList.add('active');
-        activeWeek = Number(pill.dataset.week);
-        renderMeals();
-      });
-    });
+    document.getElementById('btnPrevMonth').addEventListener('click', () => shiftActiveMonth(-1));
+    document.getElementById('btnNextMonth').addEventListener('click', () => shiftActiveMonth(1));
 
     document.getElementById('recipeSearch').addEventListener('input', renderRecipes);
     document.getElementById('btnOpenAddRecipe').addEventListener('click', () => openFormModal(null));
@@ -1979,10 +2138,18 @@
     document.getElementById('btnReflectWeekShopping').addEventListener('click', reflectActiveWeekToShopping);
 
     document.getElementById('btnClearMeals').addEventListener('click', () => {
-      if (!confirm('献立をすべてクリアしますか？')) return;
-      state.meals = {};
-      state.reflectedWeek = null;
-      state.reflectedMealKeys = [];
+      if (!confirm(`${formatMonthLabel(activeYear, activeMonth)}の献立をすべてクリアしますか？`)) return;
+      const weeks = buildCalendarWeeks(activeYear, activeMonth);
+      weeks.forEach((w) => {
+        w.days.forEach((d) => {
+          delete state.meals[d.dateKey];
+        });
+      });
+      if (state.reflectedMonthKey === formatMonthKey(activeYear, activeMonth)) {
+        state.reflectedMonthKey = '';
+        state.reflectedWeek = null;
+        state.reflectedMealKeys = [];
+      }
       saveLocalState();
       renderMeals();
       renderShopping();
